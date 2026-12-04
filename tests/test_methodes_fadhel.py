@@ -1,9 +1,9 @@
-import numpy as np
+﻿import numpy as np
 import pytest
 from scipy.integrate import simpson as simpson_scipy
 from scipy.interpolate import BarycentricInterpolator
 
-from methodes_numeriques import lagrange, interpoler, simpson, energie_wh
+from methodes_numeriques_fadhel import lagrange, interpoler, simpson, energie_wh
 
 
 # ---------- Lagrange ----------
