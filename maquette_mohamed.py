@@ -3,12 +3,25 @@ import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
 from pathlib import Path
+import joblib
+
+# --- IMPORTS DES FONCTIONS DE TES AMIS ---
+try:
+    from methodes_numeriques import energie_wh
+except ImportError:
+    st.error("❌ Erreur: methodes_numeriques.py manquant ou incomplet.")
+    st.stop()
+
+try:
+    from resolution import dichotomie
+except ImportError:
+    dichotomie = None
 
 st.set_page_config(page_title="Drone Battery", layout="wide")
 st.title("🚁 Simulateur Drone - Mohammed")
-st.markdown("Interface de test et d'assemblage")
+st.markdown("Interface intégrant IA (Asser), Simpson (Fadhel) et Dichotomie (Takwa)")
 
-# --- DONNÉES SIMULÉES (Fonctionne toujours) ---
+# --- DONNÉES SIMULÉES ---
 @st.cache_data
 def generer_donnees_test():
     t = np.arange(0, 1801, 10)
@@ -23,12 +36,9 @@ def generer_donnees_test():
 
 df_mission = generer_donnees_test()
 
-# --- TENTATIVE DE CHARGEMENT DU VRAI MODÈLE ---
-model_loaded = False
+# --- CHARGEMENT MODÈLE IA (ASSER) ---
 try:
-    import joblib
     from modele import predire_puissance
-    
     racine = Path(__file__).resolve().parent
     chemin_modele = racine / "modele_ML_drone.joblib"
     
@@ -38,65 +48,84 @@ try:
         
         if model is not None:
             df_mission["puissance_predite_W"] = predire_puissance(df_mission)
-            model_loaded = True
-            st.sidebar.success("✅ Vrai modèle IA chargé")
+            st.sidebar.success("✅ Modèle IA chargé")
         else:
             raise ValueError("Modèle vide")
     else:
-        raise FileNotFoundError("Fichier .joblib manquant")
+        raise FileNotFoundError("Joblib manquant")
         
 except Exception as e:
-    st.sidebar.warning(f"⚠️ Modèle IA indisponible. Mode simulation activé.")
-    
+    st.sidebar.warning(f"⚠️ Mode simulation ({e})")
     alt = df_mission["Altitude_m"]
     spd = df_mission["Speed_m_s"]
     wind = df_mission["Wind_Speed_m_s"]
-    
-    df_mission["puissance_predite_W"] = (
-        120 + 
-        1.8 * spd + 0.45 * (spd ** 2) + 
-        2.2 * wind + 0.02 * alt
-    ).clip(50, 600)
+    df_mission["puissance_predite_W"] = (120 + 1.8*spd + 0.45*(spd**2) + 2.2*wind + 0.02*alt).clip(50, 600)
 
-# --- CALCULS NUMÉRIQUES ---
-p_mes = df_mission["puissance_predite_W"].values
-t_interp = np.arange(len(p_mes), dtype=float)
-p_interp = p_mes
+# --- CALCULS NUMÉRIQUES (FADHEL & TAKWA) ---
+p_interp = df_mission["puissance_predite_W"].values
+t_interp = np.arange(len(p_interp), dtype=float) * 10 
 
-energie_cumulee_wh = np.cumsum(p_interp) * (10 / 3600.0)
+# 1. Simpson (Fadhel)
+try:
+    energie_totale_wh = energie_wh(p_interp, t_interp)
+except Exception as e:
+    # Fallback si Simpson plante (ex: pas assez de points)
+    energie_totale_wh = np.trapz(p_interp, dx=10) / 3600.0
 
+# 2. Batterie
 capacite_totale_wh = 500.0
 batterie_initiale = 100.0
-batterie_estimee = batterie_initiale - (energie_cumulee_wh / capacite_totale_wh * 100)
+batterie_finale = batterie_initiale - (energie_totale_wh / capacite_totale_wh * 100)
+# Calcul cumulatif réel de la batterie seconde par seconde
+conso_cumulee_wh = np.cumsum(p_interp) * (10 / 3600.0)
+batterie_estimee = batterie_initiale - (conso_cumulee_wh / capacite_totale_wh * 100)
 
+# 3. DICHOTOMIE (Takwa) - VERSION ROBUSTE
 seuil_securite = 20.0
-idx_retour = np.where(batterie_estimee <= seuil_securite)[0]
-instant_retour_sec = int(idx_retour[0] * 10) if len(idx_retour) > 0 else 1800
+instant_retour_sec = 1800  # Par défaut : mission OK
+
+try:
+    from resolution import dichotomie
+    
+    def f_bat(t):
+        conso_moy = energie_totale_wh / (1800 / 3600)
+        conso_t = (conso_moy * t / 3600) / capacite_totale_wh * 100
+        return batterie_initiale - conso_t - seuil_securite
+
+    # Vérifier si f(1800) < 0 (batterie sous seuil à la fin)
+    if f_bat(1800) < 0:
+        # La batterie descend sous 20%, on cherche l'instant exact
+        instant_retour_sec = dichotomie(f_bat, 0.1, 1800.0)
+    else:
+        # La batterie reste au-dessus de 20% toute la mission
+        instant_retour_sec = 1800  # Mission OK
+        
+except Exception as e:
+    st.warning(f"Dichotomie: {e}")
+    instant_retour_sec = 1800
 
 # --- AFFICHAGE BI ---
 col1, col2, col3 = st.columns(3)
-col1.metric("⏱️ Retour conseillé", f"{instant_retour_sec} s")
-col2.metric("🔋 Batterie fin", f"{max(batterie_estimee[-1], 0):.1f}%")
+col1.metric("⏱️ Retour", f"{instant_retour_sec:.1f} s")
+col2.metric("🔋 Énergie", f"{energie_totale_wh:.2f} Wh")
 col3.metric("⚡ Puissance max", f"{max(p_interp):.1f} W")
 
-if len(idx_retour) > 0:
-    st.error(f"⚠️ ALERTE ! Retour impératif avant {instant_retour_sec} s")
+if instant_retour_sec < 1800:
+    st.error(f"⚠️ ALERTE ! Retour avant {instant_retour_sec:.1f} s")
 else:
-    st.success("✅ Mission réalisable avec marge")
+    st.success("✅ Mission OK")
 
 fig, ax1 = plt.subplots(figsize=(12, 6))
-ax1.plot(t_interp*10, batterie_estimee, 'b-', linewidth=2, label='Batterie (%)')
+ax1.plot(t_interp, batterie_estimee, 'b-', linewidth=2, label='Batterie (%)')
 ax1.axhline(y=seuil_securite, color='r', linestyle='--', label=f'Seuil {seuil_securite}%')
 ax1.axvline(x=instant_retour_sec, color='orange', linestyle=':', label='Retour')
 ax1.set_xlabel('Temps (s)')
 ax1.set_ylabel('Batterie (%)', color='b')
 ax1.legend(loc='upper left')
-ax1.tick_params(axis='y', labelcolor='b')
 
 ax2 = ax1.twinx()
-ax2.plot(t_interp*10, p_interp, color='orange', alpha=0.6, label='Puissance (W)')
+ax2.plot(t_interp, p_interp, color='orange', alpha=0.6, label='Puissance (W)')
 ax2.set_ylabel('Puissance (W)', color='orange')
 ax2.legend(loc='upper right')
-ax2.tick_params(axis='y', labelcolor='orange')
 
 st.pyplot(fig)
