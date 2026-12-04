@@ -1,4 +1,4 @@
-﻿"""
+"""
 Jour 5 (Fadhel) : vérifier les méthodes numériques sur trois scénarios.
 
     python scenarios_fadhel.py
