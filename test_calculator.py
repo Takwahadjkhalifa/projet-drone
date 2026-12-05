@@ -47,6 +47,22 @@ def test_etendre_profil_repete_la_mission():
     assert len(ext) == 11 and ext[5] == p[0]
 
 
+def test_analyser_missions_une_ligne_par_mission():
+    import pandas as pd
+    from calculator import analyser_missions
+    df = pd.DataFrame({
+        "Mission_ID": ["A"] * 20 + ["B"] * 20,
+        "Drone_ID": ["D1"] * 20 + ["D2"] * 20,
+        "Operator_ID": ["O1"] * 40,
+        "Timestamp": list(range(0, 200, 10)) * 2,
+    })
+    p = np.array([360.0] * 20 + [100.0] * 20)      # A gourmande, B économe
+    tab = analyser_missions(df, p, pas_s=10, capacite_wh=60, reserve_wh=10, duree_s=1800)
+    assert list(tab["Mission_ID"]) == ["A", "B"]
+    assert bool(tab.loc[0, "Demi_tour_necessaire"]) and not bool(tab.loc[1, "Demi_tour_necessaire"])
+    assert abs(tab.loc[0, "Demi_tour_s"] - 500.0) < 1.0
+
+
 if __name__ == "__main__":
     for nom, fonction in list(globals().items()):
         if nom.startswith("test_"):

@@ -10,7 +10,8 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from calculator import CAPACITE_WH, DUREE_MAX_S, RESERVE_WH, calculer_etat_mission
+from calculator import (CAPACITE_WH, DUREE_MAX_S, RESERVE_WH, analyser_missions,
+                        calculer_etat_mission)
 from data_loader import (est_simulation, extraire_mission, get_df_mission,
                          liste_missions, pas_mesure)
 from methodes_numeriques import energie_wh, interpoler, lagrange
@@ -92,8 +93,9 @@ elif retour == 0:
 else:
     st.error(f"⚠️ ALERTE ! Retour impératif avant {retour:.1f} s ({retour / 60:.1f} min)")
 
-tab_sim, tab_ia, tab_fadhel, tab_takwa = st.tabs([
-    "🎥 Simulation", "🤖 IA (Asser)", "📐 Lagrange & Simpson (Fadhel)", "🎯 Dichotomie (Takwa)"])
+tab_sim, tab_bi, tab_ia, tab_fadhel, tab_takwa = st.tabs([
+    "🎥 Simulation", "📊 BI (toutes les missions)", "🤖 IA (Asser)",
+    "📐 Lagrange & Simpson (Fadhel)", "🎯 Dichotomie (Takwa)"])
 
 
 # ------------------------------------------------------------------ ONGLET SIMULATION
@@ -156,6 +158,74 @@ with tab_sim:
         zone.pyplot(fig)
         plt.close(fig)
         st.caption("Clique sur ▶️ pour voir les courbes se dessiner en temps réel")
+
+
+# ------------------------------------------------------------------ ONGLET BI
+@st.cache_data(show_spinner="Analyse des missions...")
+def tableau_bi(capacite_wh, reserve_wh, duree_s, pas_s):
+    """Moteur appliqué à toutes les missions du dataset d'Asser."""
+    df_tout = get_df_mission()
+    p_tout, _, _ = predire(df_tout)
+    return analyser_missions(df_tout, p_tout, pas_s=pas_s, capacite_wh=capacite_wh,
+                             reserve_wh=reserve_wh, duree_s=duree_s)
+
+
+with tab_bi:
+    st.subheader("Tableau de bord BI : toutes les missions du dataset")
+    st.caption(f"Mêmes paramètres que la barre latérale (batterie {capacite:.0f} Wh, "
+               f"réserve {reserve:.0f} Wh, vol de {duree} s).")
+    bi = tableau_bi(capacite, reserve, duree, pas)
+
+    if bi.empty:
+        st.info("Aucune mission exploitable.")
+    else:
+        # --- KPI globaux
+        nb = len(bi)
+        nb_retour = int(bi["Demi_tour_necessaire"].sum())
+        k1, k2, k3, k4 = st.columns(4)
+        k1.metric("Missions analysées", nb)
+        k2.metric("Énergie moyenne", f"{bi['Energie_Wh'].mean():.1f} Wh")
+        k3.metric("Missions avec demi-tour", f"{nb_retour}/{nb}", f"{100 * nb_retour / nb:.0f} %",
+                  delta_color="off")
+        k4.metric("Demi-tour moyen",
+                  "—" if nb_retour == 0 else f"{bi['Demi_tour_s'].mean():.0f} s")
+        gourmande = bi.loc[bi["Puissance_moy_W"].idxmax()]
+        econome = bi.loc[bi["Puissance_moy_W"].idxmin()]
+        st.write(f"🔺 Mission la plus gourmande : **{gourmande['Mission_ID']}** "
+                 f"({gourmande['Puissance_moy_W']:.0f} W en moyenne)  \n"
+                 f"🔻 Mission la plus économe : **{econome['Mission_ID']}** "
+                 f"({econome['Puissance_moy_W']:.0f} W en moyenne)")
+
+        # --- Demi-tour par mission
+        fig, ax = plt.subplots(figsize=(12, 4))
+        valeurs = bi["Demi_tour_s"].fillna(duree)
+        couleurs = ["#257de0" if n else "#9c9c9c" for n in bi["Demi_tour_necessaire"]]
+        ax.bar(bi["Mission_ID"], valeurs, color=couleurs)
+        ax.set_ylabel("Demi-tour (s)")
+        ax.set_title("Instant de demi-tour par mission (gris = batterie suffisante)")
+        ax.tick_params(axis="x", rotation=90, labelsize=7)
+        ax.grid(True, axis="y", alpha=0.3)
+        st.pyplot(fig)
+        plt.close(fig)
+
+        # --- Comparaison par drone et par opérateur
+        for colonne, titre in (("Drone_ID", "drone"), ("Operator_ID", "opérateur")):
+            if colonne in bi.columns and bi[colonne].nunique() > 1:
+                st.markdown(f"**Comparaison par {titre}**")
+                groupe = bi.groupby(colonne).agg(
+                    Missions=("Mission_ID", "count"),
+                    Puissance_moy_W=("Puissance_moy_W", "mean"),
+                    Energie_Wh=("Energie_Wh", "mean"),
+                    Pct_demi_tour=("Demi_tour_necessaire", lambda x: 100 * x.mean()),
+                ).round(1)
+                st.dataframe(groupe)
+
+        # --- Tableau détaillé + export
+        st.markdown("**Détail de chaque mission** (clique sur une colonne pour trier)")
+        st.dataframe(bi.round(2), hide_index=True)
+        st.download_button("⬇️ Exporter en CSV",
+                           data=bi.round(2).to_csv(index=False, sep=";").encode("utf-8-sig"),
+                           file_name="bilan_missions.csv", mime="text/csv")
 
 
 # ------------------------------------------------------------------ ONGLET IA (ASSER)

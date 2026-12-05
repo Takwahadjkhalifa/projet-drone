@@ -118,3 +118,38 @@ def calculer_etat_mission(
         "capacite_wh": capacite_wh,
         "reserve_wh": reserve_wh,
     }
+
+
+def analyser_missions(df, p_all, pas_s=PAS_MESURE_S, capacite_wh=CAPACITE_WH,
+                      reserve_wh=RESERVE_WH, duree_s=DUREE_MAX_S):
+    """
+    BI : applique le moteur ci-dessus à CHAQUE mission du dataset d'Asser.
+    df    : dataset complet (colonnes Mission_ID, Timestamp, + Drone_ID, Operator_ID si présentes)
+    p_all : puissances prédites par l'IA, dans le même ordre que df
+    Renvoie un tableau : une ligne par mission.
+    """
+    import pandas as pd
+
+    donnees = df.copy()
+    donnees["_p"] = np.asarray(p_all, dtype=float)
+    lignes = []
+    for mission_id, groupe in donnees.groupby("Mission_ID", sort=True):
+        groupe = groupe.sort_values("Timestamp")
+        if len(groupe) < 4:
+            continue
+        p = groupe["_p"].to_numpy()
+        res = calculer_etat_mission(p, pas_s=pas_s, capacite_wh=capacite_wh,
+                                    reserve_wh=reserve_wh, duree_s=duree_s)
+        retour = res["instant_retour"]
+        lignes.append({
+            "Mission_ID": mission_id,
+            "Drone_ID": groupe["Drone_ID"].iloc[0] if "Drone_ID" in groupe else "-",
+            "Operator_ID": groupe["Operator_ID"].iloc[0] if "Operator_ID" in groupe else "-",
+            "Puissance_moy_W": float(p.mean()),
+            "Puissance_max_W": float(p.max()),
+            "Energie_Wh": res["energie_totale_wh"],
+            "Demi_tour_necessaire": retour is not None,
+            "Demi_tour_s": np.nan if retour is None else retour,
+            "Autonomie_s": np.nan if res["autonomie_s"] is None else res["autonomie_s"],
+        })
+    return pd.DataFrame(lignes)
