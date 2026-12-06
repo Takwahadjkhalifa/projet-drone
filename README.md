@@ -11,7 +11,8 @@ Estimation de la batterie d'un drone avec IA et méthodes numériques (Algorithm
 3. **Interpolation de Lagrange par morceaux** : puissance à chaque seconde → `methodes_numeriques.py`.
 4. **Intégration de Simpson** : énergie consommée (Wh) et batterie restante → `methodes_numeriques.py`.
 5. **Dichotomie** : résolution de f(t) = énergie restante − réserve = 0, soit l'instant de demi-tour → `resolution.py`.
-6. **Interface Streamlit** : `app.py` (5 onglets : simulation, BI, IA, Lagrange et Simpson, dichotomie).
+6. **Interface Streamlit** : `app.py` (5 onglets : simulation, BI, IA, Lagrange et Simpson, dichotomie)
+7. **Tableau de bord de Takwa** : `pages/1_Tableau_de_bord_Takwa.py` (deuxième page de l'application) : capacité calibrée sur les vols, réserve calculée avec le chemin parcouru, carte de sensibilité vitesse/vent, robustesse sur 200 scénarios, données modifiables en direct (PCHIP et trapèzes).
 
 Paramètres par défaut : batterie 60 Wh, réserve 10 Wh, vol de 1800 s (le profil d'une mission de 190 s est répété).
 
@@ -34,7 +35,9 @@ pytest
 
 | Fichier | Rôle |
 |---|---|
-| `app.py` | interface Streamlit |
+| `app.py` | interface Streamlit (page principale) |
+| `pages/1_Tableau_de_bord_Takwa.py` | tableau de bord de Takwa (page supplémentaire, utilise plotly) |
+| `figures_fadhel.py` | génération des figures du rapport |
 | `calculator.py` | moteur de calcul (assemble IA, Lagrange, Simpson, dichotomie) et analyse BI des 40 missions |
 | `data_loader.py` | chargement du dataset, choix d'une mission |
 | `donnees.py`, `ML_prediction.ipynb` | préparation des données et entraînement du modèle |
